@@ -150,6 +150,43 @@ DECL = re.compile(
     r"\b([A-Za-z_][A-Za-z0-9_]*)(\s*\[[^\]]*\])?\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?=[;=,)])"
 )
 
+# A record declaration and its whole body, and a $type[...] literal. Both look
+# exactly like declarations to DECL and neither is one. See ash_mask.
+RECORD_BODY = re.compile(r"\brecord\s+[A-Za-z_][A-Za-z0-9_]*\s*\{[^}]*\}", re.S)
+PLURAL = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*\s*\[[^\]]*\]", re.S)
+
+
+def ash_mask(text):
+    # Blank out the two things that read as declarations and are not, keeping
+    # every newline so line numbers still point where they did.
+    #
+    # A RECORD FIELD MAY BE A RESERVED WORD, which is the distinction that makes
+    # this necessary. Parser.parseVariable refuses one; the parser that reads a
+    # record's fields does not, so `record r { int item; string effect; }`
+    # compiles and `int item;` beside it does not. Measured both ways against
+    # KoLmafia rather than reasoned about -- the first version of this check
+    # flagged eleven record fields across the sibling repositories, every one of
+    # them legal and shipping.
+    #
+    # A $type[...] LITERAL for the same reason: `$strings[closet, display case]`
+    # ends "display case," and `$skills[..., Dismiss Pasta Thrall, ...]` ends
+    # "Pasta Thrall,", which are a type and a reserved name followed by a comma
+    # in every way DECL can see. They run across lines, hence re.S.
+    # A PLACEHOLDER AND NOT SPACES, which is the second thing measured here.
+    # Blanking `$item[cocoa of youth]` turned
+    # `check("x", prizes contains $item[cocoa of youth], true);` into
+    # `... prizes contains        , true);` -- and THAT is a type, a reserved
+    # name and a comma, so masking to spaces invented eight new false positives
+    # on the `contains` operator across the sibling repositories. A token that
+    # is not an identifier leaves nothing for DECL to end a declaration on.
+    #
+    # Only the newline COUNT has to survive, since the report is by line and
+    # not by column.
+    def mask(m):
+        return "0" + "\n" * m.group(0).count("\n")
+
+    return PLURAL.sub(mask, RECORD_BODY.sub(mask, text))
+
 
 def ash_strip(text):
     # Comments and double-quoted strings, so a function name written inside
@@ -263,10 +300,13 @@ def check_ash_reserved(files, fail):
     # six more errors. KoLmafia's own `verify` said so on every run; this
     # checker passed on every run, which is why the check lives here now and
     # not only in a habit of reading logs properly.
+    #
+    # RECORD FIELDS AND $type[...] LITERALS ARE NOT DECLARATIONS, and both read
+    # as one. ash_mask takes them out; see it for what each one costs.
     for f in files:
         if not f.endswith(".ash"):
             continue
-        text = ash_strip(read(f))
+        text = ash_mask(ash_strip(read(f)))
         for n, line in enumerate(text.split("\n"), 1):
             for m in DECL.finditer(line):
                 name = m.group(3)
