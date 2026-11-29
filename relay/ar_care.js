@@ -398,6 +398,17 @@
 	var stoppedSending = false;
 	var armed = 0;
 	var sendSize = 3;
+	// WHICH SET OF SENDS THIS RUN IS, read off the Send button when the run
+	// starts and used by every batch of it. The server works it out when it
+	// draws the page -- see careRoundToday -- so a run that is retried on the
+	// same page finishes the round it started, and a run begun on a freshly
+	// drawn page is a new round that goes to everybody ticked, however many
+	// packages they have had before.
+	//
+	// EMPTY IS THE STRICT CASE, not the permissive one: a page old enough to
+	// have no data-round sends nothing here, and the endpoint then refuses
+	// anybody who has ever had one rather than sending them a second.
+	var sendRound = '';
 	var heldItems = [];
 	var running = false;
 	var stopped = false;
@@ -888,7 +899,10 @@
 		// answer matters: one of them might be unsendable and the other two
 		// perfectly fine.
 		var take = queue.slice(0, attempt > 1 ? 1 : sendSize);
-		askSend('/ar_care_send.ash', { to: take.join(',') }, function (answer) {
+		askSend('/ar_care_send.ash', {
+			to: take.join(','),
+			round: sendRound
+		}, function (answer) {
 			var got = answer.done || [];
 			if (answer.batch > 0) sendSize = answer.batch;
 			var batch = careSendTally(got);
@@ -1068,6 +1082,7 @@
 	function beginSend() {
 		var queue = tickedWho();
 		if (!queue.length) return;
+		sendRound = (sendButton && sendButton.getAttribute('data-round')) || '';
 		forgetLastRun();
 		sending = true;
 		stoppedSending = false;

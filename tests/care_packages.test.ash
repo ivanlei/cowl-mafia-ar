@@ -227,6 +227,103 @@ void main() {
 	checkInt("gifts: an unreadable date counts rather than vanishing",
 		count(careGiftsFor(old, 101)), 1);
 
+	/* ---- which round a package belonged to ---- */
+
+	// WHAT A SECOND ROUND TURNS ON. The page offers a tick to somebody who has
+	// already had one, and for a week this endpoint refused every one of those
+	// ticks -- a round sent straight after another reported "0 sent, N already
+	// had one" and went nowhere, with no error. The marker now names the set of
+	// sends it belonged to, so "did they get one from THIS round" is a question
+	// the mailbox can answer.
+
+	checkString("round: the marker with no round is the old one",
+		careRoundMark(""), "[care package]");
+	checkString("round: and with one it carries it",
+		careRoundMark("20261128-1"), "[care package 20261128-1]");
+
+	// THE FIXTURE PREDATES ROUNDS, which is every package anybody has already
+	// sent, so it has to keep counting -- as a package with no round rather
+	// than as nothing at all.
+	checkString("round: a package sent before rounds has none",
+		sent.gifts[0].round, "");
+	check("round: so no round claims it",
+		!careHadRound(sent, 101, "20261128-1"));
+	// And an empty round matches nothing, because the caller that passes one
+	// does not know which set of sends it is in. See careHadRound.
+	check("round: and an empty round matches nothing at all",
+		!careHadRound(sent, 101, ""));
+
+	// ONE PATTERN READS BOTH SHAPES. The chunks are the minimum careParseSentBox
+	// needs: the checkbox that delimits a message, who it was To, and the
+	// marker.
+	string roundPage = "<input name=\"sel1\" type=\"checkbox\">"
+		+ "<b>To</b> <a href=\"showplayer.php?who=201\">one</a>"
+		+ "Have this. [care package 20261128-2]"
+		+ "<input name=\"sel2\" type=\"checkbox\">"
+		+ "<b>To</b> <a href=\"showplayer.php?who=202\">two</a>"
+		+ "Have this too. [care package]";
+	care_sent rounds;
+	rounds.read = true;
+	careParseSentBox(roundPage, rounds);
+	checkInt("round: both shapes are counted", count(rounds.gifts), 2);
+	checkString("round: a token is read out of the marker",
+		rounds.gifts[0].round, "20261128-2");
+	checkString("round: and an untokened one reads as no round",
+		rounds.gifts[1].round, "");
+	check("round: the token answers for its own recipient",
+		careHadRound(rounds, 201, "20261128-2"));
+	check("round: and not for another round of the same day",
+		!careHadRound(rounds, 201, "20261128-1"));
+	check("round: nor for somebody else in the same round",
+		!careHadRound(rounds, 202, "20261128-2"));
+
+	// THE NEXT ROUND IS THE NEXT ORDINAL NOBODY HAS. Built from the record
+	// rather than counted anywhere, so a run retried on the same page asks
+	// with the token it started with and a freshly drawn page mints the next.
+	string day = today_to_string();
+	care_sent fresh;
+	fresh.read = true;
+	checkString("round: with nothing sent today the next round is the first",
+		careRoundToday(fresh), day + "-1");
+
+	care_gift first;
+	first.who = 301;
+	first.round = day + "-1";
+	fresh.gifts[0] = first;
+	checkString("round: after the first it is the second",
+		careRoundToday(fresh), day + "-2");
+
+	// NOT A COUNT OF ROUNDS, THE HIGHEST ORDINAL. A round abandoned halfway
+	// leaves a gap, and the next press must not land back on a token somebody
+	// already holds.
+	care_gift fifth;
+	fifth.who = 302;
+	fifth.round = day + "-5";
+	fresh.gifts[1] = fifth;
+	checkString("round: a gap in the ordinals does not get reused",
+		careRoundToday(fresh), day + "-6");
+
+	// ANOTHER DAY IS ANOTHER DAY'S COUNT, so yesterday's twelve rounds do not
+	// make today's first into the thirteenth.
+	care_gift yesterday;
+	yesterday.who = 303;
+	yesterday.round = "20200101-12";
+	care_sent otherDay;
+	otherDay.read = true;
+	otherDay.gifts[0] = yesterday;
+	checkString("round: another day's rounds are not counted against today",
+		careRoundToday(otherDay), day + "-1");
+
+	// A package with no round at all says nothing about the ordinal either.
+	care_sent noRounds;
+	noRounds.read = true;
+	care_gift untokened;
+	untokened.who = 304;
+	untokened.round = "";
+	noRounds.gifts[0] = untokened;
+	checkString("round: nor does one that belongs to no round",
+		careRoundToday(noRounds), day + "-1");
+
 	/* ---- a response that is not a profile at all ---- */
 
 	// The same shape of guard as careLooksLikeBox above, and it earns its place

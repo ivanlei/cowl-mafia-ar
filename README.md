@@ -91,11 +91,13 @@ otherwise an evening's work — three pages of roster, a profile each for the
 last login, and your own memory for who you already sent to.
 
 **It reads your sent mail for that last part**, rather than keeping a list of
-its own, because a list of its own can disagree with the game. Both sent boxes:
-KoL deletes the Outbox after two weeks and says so on the page, while the Saved
-box says it is never deleted — so a package is saved as it is sent and is still
-remembered in a month. A package is told apart from an ordinary conversation by
-a marker line in the message, which is why the page does not count the kmail you
+its own, because a list of its own can disagree with the game. Both sent boxes
+are read: KoL deletes the Outbox after two weeks and says so on the page, while
+the Saved box says it is never deleted, so anything you save by hand is still
+remembered after the Outbox has forgotten it. (Nothing is saved for you — the
+page only ever reads a mailbox, so in practice the record is the Outbox and it
+is a fortnight deep.) A package is told apart from an ordinary conversation by a
+marker line in the message, which is why the page does not count the kmail you
 sent somebody last Tuesday.
 
 **Nothing is looked up until you ask for it.** The last login is only on each
@@ -126,9 +128,22 @@ second will do, because KoL has no unsend.
 
 Each send is KoLmafia's own `csend`, which tries a plain kmail and falls back
 to a gift box when KoL refuses one — which is what happens for a recipient in
-Hardcore or Ronin. Who has already had one is read out of your Outbox before
-each batch, so a send stopped anywhere resumes without sending anybody a
-second package.
+Hardcore or Ronin.
+
+**A press of Send is a round, and the marker says which.** The line in the
+message reads `[care package 20261128-1]` — the date, and which set of sends
+that day it was. That one token is what lets the page do both of the things a
+host wants: send everybody a package and then immediately send everybody
+another, and finish a round that stopped halfway without sending anybody two.
+
+Your sent mail is read again before each batch, and the question it is asked is
+"did this person get one *from this round*". A run that fails leaves the page
+where it is, so pressing Send again carries on with the same round and skips
+everybody it already reached. A run that finishes reloads the page, so the next
+press is a new round and goes to everybody ticked, however many they have had
+before. Nothing is remembered anywhere for this: the round is in your Outbox,
+so a Stop, a crash, a closed laptop or a different browser all come back to the
+same answer.
 
 **The page is two KoL section boxes** — Care Package and Clan Members — which
 fold when you tap the bar. Every control on them saves itself as you change
@@ -149,10 +164,13 @@ The top of the same box is who gets one: how recently counts as active, and
 which places a package may be packed from.
 
 **Each clan member has a Send tick.** It starts ticked for everyone who would
-get a package. Somebody ruled out by a judgement — not logged in lately, a
-profile that would not parse, nobody who has looked yet — starts unticked but can be ticked anyway, with the reason shown beside the
-box. Somebody who has already had one, an account KoL has marked inactive, and
-you get no box at all: those are not opinions to overrule.
+get a package. Everybody else starts unticked and can be ticked anyway — not
+logged in lately, a profile that would not parse, nobody who has looked yet, an
+account KoL has marked inactive, somebody in Valhalla, somebody who has already
+had a package. The rules are a default you can argue with rather than a verdict
+you cannot, and the Last Login and Packages columns beside the box are what you
+argue from. **You** are the only row with no box, because KoL will not let you
+kmail yourself.
 
 **Pressing "Send" in the table header ticks the whole column**, and pressing
 it again clears it. Any box still off means the press fills; only a column

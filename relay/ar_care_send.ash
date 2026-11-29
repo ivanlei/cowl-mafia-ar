@@ -1,6 +1,7 @@
 // ar_care_send.ash -- sends the package, a few recipients per request.
 //
 //     ?to=<id>,<id>,<id>    send to these, and report what happened to each
+//     ?round=<yyyyMMdd-n>     which set of sends this is; see careRoundMark
 //
 // THE ONLY THING IN THIS REPOSITORY THAT SENDS ANYTHING. Everything else
 // here reads: the roster, the profiles, the mailbox. This mails real people
@@ -23,6 +24,16 @@
 // cannot disagree with the game -- so a send interrupted anywhere, by a
 // Stop, a crash or a closed laptop, resumes correctly because the question
 // "has this person had one" is asked of KoL and not of a file.
+//
+// AND THE QUESTION IS ABOUT THIS ROUND, not about all time, which is what
+// lets a second round go out at all. The page offers a tick to somebody who
+// has already had one -- a judgement there is a default you may argue with
+// rather than a verdict you cannot -- and this endpoint used to refuse every
+// one of those ticks, so a round sent straight after another reported "0
+// sent, the rest already had one" and went nowhere, with nothing anywhere
+// saying why. Dropping the check instead would make a repeated batch send a
+// second package to everybody the first one reached. Asking it per round
+// answers both: see careRoundMark and careHadRound in ar_care.ash.
 
 import <ar_care.ash>
 import <ar_relay.ash>
@@ -53,9 +64,9 @@ record care_sent_one {
 //
 // THE BODY IS careBody() AND NOT careNote(), which is the difference between
 // a package this page can recognise later and one it cannot. careBody()
-// appends CARE_MARK, and dedup works by reading your Outbox for exactly that
-// marker -- so a package sent without it is invisible to "who has already
-// had one" and the next run sends that person a second one.
+// appends the marker and this round's token, and dedup works by reading your
+// Outbox for exactly that -- so a package sent without it is invisible to "who
+// has already had one" and the next run sends that person a second one.
 //
 // The first version of this file passed the bare note. Three real test
 // packages went out unmarked before it was caught, and the page went on
@@ -85,23 +96,45 @@ string careSendCommand(string recipient, care_part [int] parts, int meat, string
 	return cmd.to_string();
 }
 
+// WHICH SET OF SENDS THIS REQUEST BELONGS TO, as the page tells it. Empty
+// when nothing said -- the gCLI, a hand-made request -- and empty is the
+// strict case, not the permissive one: see where this is read in main().
+//
+// CHECKED FOR SHAPE rather than trusted, because it is written into a message
+// that goes to real people and is then matched as a regex on the way back.
+// Anything that is not yyyyMMdd and an ordinal is treated as nothing said.
+string careAskedRound() {
+	string round = form_field("round");
+	if (round == "") return "";
+	string [int] parts = round.split_string("-");
+	if (count(parts) != 2) return "";
+	if (parts[0].length() != 8 || !parts[0].is_integer()) return "";
+	if (!parts[1].is_integer() || parts[1].to_int() < 1) return "";
+	return round;
+}
+
 // Whether a send actually happened, which cli_execute cannot tell us.
 //
 // A REFUSED COMMAND STILL RETURNS true from cli_execute when KoLmafia logs
 // the refusal as a warning rather than an error, so its return value is not
-// the answer. What is the answer is the mailbox: careLooksLikeSent() asks
-// KoL whether the message is in your Outbox, which is the same question the
-// page asks to know who has already had one, so the two cannot disagree.
+// the answer. What is the answer is the mailbox, which is the same record
+// "who has already had one" is read from, so the two cannot disagree.
+//
+// ASKED OF THE ROUND where there is one, and that is the whole gain over
+// asking whether they are in the mailbox at all: somebody on their second
+// package is in it before this request sends anything, so membership would
+// report a send that never happened as a success -- and the page would move
+// on and nobody would ever send them one.
 //
 // One mailbox read per batch rather than per recipient -- the Outbox's first
-// page holds far more than a batch -- which is why this takes the set.
-boolean [int] careWhoGotOne() {
-	care_sent sent = careAlreadySent();
-	if (!sent.read) {
-		boolean [int] none;
-		return none;
-	}
-	return sent.who;
+// page holds far more than a batch.
+// ASKED OF BOTH READS. Before the batch it is "have they had one already", and
+// after it is "did the one we just sent arrive" -- the same question of the
+// same record, which is why it is one function and not two that could drift.
+boolean careGotOne(care_sent record, int who, string round) {
+	if (!record.read) return false;
+	if (round == "") return record.who contains who;
+	return careHadRound(record, who, round);
 }
 
 // WHAT THE PACKAGE IS PACKED FROM, actually done rather than merely counted.
@@ -234,7 +267,8 @@ void main() {
 	care_member [int] byId;
 	foreach i, m in roster byId[m.who] = m;
 
-	boolean [int] already = sent.who;
+	// WHICH SET OF SENDS THIS IS. See careAskedRound.
+	string round = careAskedRound();
 	int mine = my_id().to_int();
 
 	// WHO IS ACTUALLY BEING SENT TO, decided before anything is fetched or
@@ -260,10 +294,17 @@ void main() {
 			one.name = byId[who].name;
 			if (who == mine) {
 				one.why = "that is you";
-			} else if (already contains who) {
+			} else if (careGotOne(sent, who, round)) {
 				// THE ONE THAT MATTERS. Read fresh from the Outbox at the
 				// start of this request, so a batch cannot send a second
-				// package to somebody an earlier batch already reached.
+				// package to somebody an earlier batch of THIS round already
+				// reached -- their package carries this round's token, and
+				// this is where it is caught.
+				//
+				// WITH NO ROUND NAMED, THE OLD RULE STANDS: in the record at
+				// all means no. That is the gCLI's answer and a hand-made
+				// request's answer, and it is the safe direction to fail in --
+				// an override has to be asked for, never had by saying less.
 				//
 				// SAID AS ITS OWN OUTCOME rather than left for the page to
 				// recognise by its sentence. It is not a failure and the page
@@ -302,19 +343,24 @@ void main() {
 		// these two lines, so the preference is still naming this recipient when
 		// the next request reads it.
 		set_property(CARE_TRYING, one.who + "");
-		cli_execute(careSendCommand(one.name, parts, meat, careBody()));
+		cli_execute(careSendCommand(one.name, parts, meat, careBody(round)));
 		set_property(CARE_TRYING, "");
 		sentNow = sentNow + 1;
 	}
 
 	// ASKED AFTER THE BATCH, not after each send: the Outbox is one request
-	// and it answers for every name in the batch at once. Anybody who is in
-	// it now and was not before went.
+	// and it answers for every name in the batch at once. Anybody carrying
+	// this round's token now went.
 	if (sentNow > 0) {
-		boolean [int] nowSent = careWhoGotOne();
+		care_sent now = careAlreadySent();
 		foreach i, one in done {
 			if (one.why != "") continue;
-			if (nowSent contains one.who) {
+			// AN UNREADABLE MAILBOX IS NOT A CONFIRMATION, and careGotOne
+			// answers false for one. It reports as a failure, which is the
+			// safe way round: the page offers them again, and the round check
+			// above stops the retry doubling up on anybody whose package did
+			// in fact go.
+			if (careGotOne(now, one.who, round)) {
 				done[i].sent = true;
 			} else {
 				done[i].why = "KoL did not take it";

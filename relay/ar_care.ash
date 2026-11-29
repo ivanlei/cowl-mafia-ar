@@ -589,10 +589,42 @@ string careShortOf(care_part [int] parts) {
 // of the editable note, changing the note would make every package already sent
 // stop counting, and the next run would send to everyone a second time. The
 // note is yours to write; the marker is not.
-string CARE_MARK = "[care package]";
+string CARE_MARK = "[care package";
+
+// AND WHICH ROUND IT BELONGED TO, inside the same brackets:
+// "[care package 20261128-1]". A round is one press of Send -- one set of
+// sends -- and naming it is what lets a second round go out at all.
+//
+// WHY THE ROUND IS IN THE MAILBOX AND NOT IN A FILE. The question a send has
+// to answer is "did this person get one from THIS set of sends", and the
+// answers that are not in the mailbox are all worse. "Are they in my sent mail
+// at all" refuses a second round for a fortnight, which is the bug this fixed.
+// A list of our own can disagree with the game, which is the thing this file
+// has refused to build from the start. A time window is arbitrary and breaks
+// on a run longer than the window. The round token is the one answer that is
+// written where the record already is, and survives a Stop, a crash, a closed
+// laptop and a different browser, because KoL is holding it.
+//
+// yyyyMMdd AND AN ORDINAL, so a second round on the same day is -2 and the
+// token sorts and reads the way a date does. The shape matters because the
+// recipient sees this line, as they already saw the bare marker: a date and a
+// number is something a person can read, where an opaque id would just look
+// like machinery leaking into a present.
+string careRoundMark(string round) {
+	return CARE_MARK + (round == "" ? "" : " " + round) + "]";
+}
+
+// EVERY MARKER, TOKENED OR NOT. The opening bracket and the words are the same
+// in both, so one pattern reads both and group 1 is empty for a package sent
+// before rounds existed. Those still count as a package somebody has had; they
+// simply belong to no round, which is the honest answer about them.
+//
+// \[ IS ESCAPED because this is a regex: an unescaped [care package starts a
+// character class and matches nothing that was ever sent.
+string CARE_MARK_PATTERN = "\\[care package(?: (\\d{8}-\\d+))?\\]";
 
 // The body that actually goes out: your note, then the marker on its own line.
-string careBody() { return careNote() + "\n\n" + CARE_MARK; }
+string careBody(string round) { return careNote() + "\n\n" + careRoundMark(round); }
 
 /*****************************************************
 	The last-login cache
@@ -1088,6 +1120,7 @@ record care_gift {
 	string when;    // KoL's own words, "November 08, 2026, 06:00PM"
 	int days;       // whole days ago, or -1 if the date would not parse
 	string what;    // "soda water, 11 Meat", or the gift box for a wrapped one
+	string round;   // "20261128-1", or empty for one sent before rounds existed
 };
 
 record care_sent {
@@ -1153,7 +1186,13 @@ boolean careLooksLikeBox(string page, string box) {
 // from reading as a care package.
 void careParseSentBox(string page, care_sent sent) {
 	foreach n, chunk in split_string(page, "name=\"sel\\d+\"") {
+		// THE MARKER IS THE MATCHER AND NOT THE contains_text, now that it
+		// carries a round: the text test is a cheap filter over ninety-odd
+		// conversations, and the pattern is what decides and what reads the
+		// round out. See CARE_MARK_PATTERN.
 		if (!chunk.contains_text(CARE_MARK)) continue;
+		matcher marked = create_matcher(CARE_MARK_PATTERN, chunk);
+		if (!marked.find()) continue;
 		matcher to = create_matcher("<b>To</b> <a href=\"showplayer\\.php\\?who=(\\d+)\"", chunk);
 		if (!to.find()) continue;
 		int who = to.group(1).to_int();
@@ -1174,6 +1213,11 @@ void careParseSentBox(string page, care_sent sent) {
 			g.days = careDaysSince(when.group(1));
 		}
 		g.what = careGiftContents(chunk);
+		// EMPTY FOR A PACKAGE SENT BEFORE ROUNDS EXISTED, which is what the
+		// optional group gives us. It belongs to no round, so no round's
+		// "have they had one from this set" can match it -- and that is right:
+		// the only honest thing to say about it is that it was a package.
+		g.round = marked.group(1);
 		sent.gifts[count(sent.gifts)] = g;
 	}
 }
@@ -1193,6 +1237,57 @@ care_gift [int] careGiftsFor(care_sent sent, int who) {
 		mine[count(mine)] = g;
 	}
 	return mine;
+}
+
+// WHETHER ONE MEMBER ALREADY HAS A PACKAGE FROM ONE ROUND, which is the whole
+// of the question a send has to answer before it sends. See careRoundMark.
+//
+// NO ROUND IS NO MATCH, deliberately. An empty round means the caller does not
+// know which set of sends it is in -- the gCLI, a hand-made request -- and
+// answering "no, they have not had one" there would be the dangerous way
+// round. ar_care_send.ash never asks this without a round; it falls back to
+// refusing anybody in the record at all, which is the old rule and the strict
+// one.
+boolean careHadRound(care_sent sent, int who, string round) {
+	if (round == "") return false;
+	foreach i, g in sent.gifts {
+		if (g.who == who && g.round == round) return true;
+	}
+	return false;
+}
+
+// THE ROUND THE NEXT PRESS OF SEND BELONGS TO: today's date and the next
+// ordinal nobody has yet.
+//
+// WORKED OUT AT RENDER TIME AND CARRIED THROUGH THE RUN, which is what makes
+// every case come out right without anything being stored anywhere:
+//
+//   a run that dies and is retried stays on the same page -- the give-up path
+//   deliberately does not reload -- so it asks with the same token and
+//   finishes the round it started, sending nobody a second package;
+//
+//   a run that finishes reloads the page, so the next press mints the next
+//   token and sends everybody another one, which is the thing a host wants
+//   when they send one package to the clan and then immediately another;
+//
+//   a page reloaded in the middle of a round mints a new token too, so Send
+//   with everybody ticked is a genuine second round. That is the same thing as
+//   asking for one, and the Packages column says what each of them has had.
+//
+// TODAY'S REAL DATE, not KoL's rollover: a round is a thing the host did, and
+// the host's calendar is the one they will be reading the token against.
+string careRoundToday(care_sent sent) {
+	string day = today_to_string();
+	int highest = 0;
+	foreach i, g in sent.gifts {
+		if (g.round == "") continue;
+		string [int] parts = g.round.split_string("-");
+		if (count(parts) != 2) continue;
+		if (parts[0] != day || !parts[1].is_integer()) continue;
+		int n = parts[1].to_int();
+		if (n > highest) highest = n;
+	}
+	return day + "-" + (highest + 1);
 }
 
 care_sent careAlreadySent() {
@@ -1340,10 +1435,17 @@ record care_row {
 // just ascended is about as alive as a clan member gets, so the tick is right
 // there to set.
 //
-// The three that stay locked are not opinions. You have already sent to them
-// (ticking it sends a second), KoL has marked the account inactive, or it is
-// you. Nothing you know changes any of those, so the box is not drawn at all
-// and the reason stands in its place.
+// ONLY YOU STAY LOCKED. The paragraph above used to end by naming three --
+// yourself, an inactive account, and anybody who had already had one -- and
+// the latter two became ticks you may set on the same day the body below was
+// changed. The comment saying otherwise outlived them by a week.
+//
+// AND TICKING "ALREADY HAD ONE" NOW ACTUALLY SENDS. For that week it did not:
+// the box was drawn, and ar_care_send.ash refused every id it found in your
+// sent mail, so a second round reported "0 sent, N already had one" and went
+// nowhere with no error anywhere to say why. The question that endpoint asks
+// is per round now -- see careRoundMark and careHadRound -- so the tick means
+// what it looks like, and a repeated batch still cannot double up.
 boolean careTickable(string verdict) {
 	// ONLY YOURSELF, because that is the only one that is impossible rather
 	// than merely unwise: KoL will not let you kmail yourself.
