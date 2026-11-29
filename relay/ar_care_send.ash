@@ -131,10 +131,17 @@ string careAskedRound() {
 // ASKED OF BOTH READS. Before the batch it is "have they had one already", and
 // after it is "did the one we just sent arrive" -- the same question of the
 // same record, which is why it is one function and not two that could drift.
-boolean careGotOne(care_sent record, int who, string round) {
-	if (!record.read) return false;
-	if (round == "") return record.who contains who;
-	return careHadRound(record, who, round);
+//
+// mailbox AND NOT record, which is a RESERVED WORD: Parser.reservedWords holds
+// it alongside typedef and every datatype name, so `care_sent record` is
+// "Reserved word 'record' cannot be a variable name" and the three lines below
+// that use it cascade into four more errors. It parsed cleanly on an older
+// jar, which is the whole reason the offline verify has to run the same build
+// the live instance does.
+boolean careGotOne(care_sent mailbox, int who, string round) {
+	if (!mailbox.read) return false;
+	if (round == "") return mailbox.who contains who;
+	return careHadRound(mailbox, who, round);
 }
 
 // WHAT THE PACKAGE IS PACKED FROM, actually done rather than merely counted.
