@@ -118,6 +118,38 @@ CALL = re.compile(r"(?<![A-Za-z0-9_$.])(?<!new )([a-zA-Z_][a-zA-Z0-9_]*)\s*\(")
 RECORD = re.compile(r"^\s*record\s+([a-zA-Z_][a-zA-Z0-9_]*)", re.M)
 IMPORT = re.compile(r"import\s+<([^>]+)>")
 
+# Every word KoLmafia's parser refuses as a variable name, from
+# Parser.reservedWords in src/main/java/net/sourceforge/kolmafia/textui/.
+# Generated from that list rather than typed, because a word missing from here
+# is a word this check cannot see.
+#
+# WHY THIS IS NOT THE SAME AS TYPES OR STATEMENTS above. Those two exist so the
+# symbol check can tell a declaration from a call; this one is about names a
+# human reaches for naturally that simply will not compile. `record` is the one
+# that paid for it -- see check_ash_reserved.
+RESERVED = {
+    "aggregate", "boolean", "bounty", "break", "buffer", "by", "case",
+    "catch", "class", "coinmaster", "contains", "continue", "default",
+    "downto", "effect", "element", "else", "exit", "false", "familiar",
+    "finally", "float", "for", "foreach", "from", "if", "in", "int",
+    "item", "location", "matcher", "modifier", "monster", "new", "path",
+    "phylum", "record", "remove", "repeat", "return", "rng", "servant",
+    "skill", "slot", "stat", "static", "string", "switch", "thrall",
+    "true", "try", "typedef", "until", "upto", "var", "void", "vykea",
+    "while",
+}
+
+# A declaration or a parameter: a type, then a name, then the thing that ends
+# it. The type is any identifier, not just a builtin, so a record type counts --
+# `care_sent record` is exactly the shape that got through.
+#
+# The trailing [;=,)] is what keeps `foreach i, piece in form_field(...)` out of
+# it: `in` is reserved and does follow a name there, but what follows IN is an
+# expression rather than the end of a declaration. Same for `sort rows by x`.
+DECL = re.compile(
+    r"\b([A-Za-z_][A-Za-z0-9_]*)(\s*\[[^\]]*\])?\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?=[;=,)])"
+)
+
 
 def ash_strip(text):
     # Comments and double-quoted strings, so a function name written inside
@@ -218,6 +250,37 @@ def check_ash_symbols(files, fail, shipped):
             fail(f, f"calls {called[name]}(), which {detail}")
 
 
+def check_ash_reserved(files, fail):
+    # A reserved word used as a variable or a parameter name does not compile,
+    # and nothing else here can see it: check_imports resolves imports,
+    # check_ash_symbols resolves names that are CALLED, and a name that cannot
+    # exist is never called. So the file reads as fine and the relay endpoint
+    # is served as a one-byte 404.
+    #
+    # WHAT IT COST. 2026-11-28, ar_care_send.ash: a parameter named `record`
+    # put "Reserved word 'record' cannot be a variable name" in front of every
+    # send, and the three lines of the body that read through it cascaded into
+    # six more errors. KoLmafia's own `verify` said so on every run; this
+    # checker passed on every run, which is why the check lives here now and
+    # not only in a habit of reading logs properly.
+    for f in files:
+        if not f.endswith(".ash"):
+            continue
+        text = ash_strip(read(f))
+        for n, line in enumerate(text.split("\n"), 1):
+            for m in DECL.finditer(line):
+                name = m.group(3)
+                if name.lower() not in RESERVED:
+                    continue
+                # A reserved word in the TYPE position is ordinary code --
+                # `int round` is a declaration, `string from` is not.
+                if m.group(1).lower() in RESERVED and m.group(1).lower() not in TYPES:
+                    continue
+                fail(f"{f}:{n}",
+                     f"`{name}` is a reserved word and cannot be a variable"
+                     f" or parameter name (Parser.reservedWords)")
+
+
 def check_tests(files, fail):
     # A test under tests/ is one somebody wrote because the thing it covers is
     # not obvious by reading it. Running them here means a change that breaks
@@ -299,6 +362,7 @@ def main():
     check_assets(files, fail, shipped)
     check_imports(files, fail, shipped)
     check_ash_symbols(files, fail, shipped)
+    check_ash_reserved(files, fail)
     check_row_classes(files, fail)
     check_tests(files, fail)
 
@@ -310,7 +374,8 @@ def main():
 
     js = sum(1 for f in files if f.endswith(".js"))
     ash = sum(1 for f in files if f.endswith(".ash"))
-    print(f"ok: {js} js files parse; assets, imports and ash symbols resolve across {ash} ash files")
+    print(f"ok: {js} js files parse; assets, imports, ash symbols and reserved"
+          f" words all check out across {ash} ash files")
     return 0
 
 
