@@ -490,9 +490,16 @@ void main() {
 	boolean hasStuff = count(carePackageParts(carePackage())) > 0 || careMeat() > 0;
 	boolean hasNote = careNote() != "";
 	out.append("<div class='care-sendline'>");
+	// data-round, WORKED OUT ONCE WHEN THE PAGE IS DRAWN and carried through
+	// every batch of the run that follows. It is what tells "finish the round
+	// I interrupted" from "send everybody another one": the first stays on
+	// this page and keeps this token, the second gets a fresh page and a fresh
+	// one. See careRoundToday for the three cases and careHadRound for the
+	// question it lets a send ask.
 	out.append("<button id='care-send' type='button' disabled"
 		+ " data-stuff='" + (hasStuff ? "1" : "0") + "'"
-		+ " data-note='" + (hasNote ? "1" : "0") + "'>");
+		+ " data-note='" + (hasNote ? "1" : "0") + "'"
+		+ " data-round='" + careRoundToday(careSentRecord) + "'>");
 	out.append("Send 0 Packages");
 	out.append("</button>");
 	// Hidden until a send is running, the same way the look-up's Stop is: a
